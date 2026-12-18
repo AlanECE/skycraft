@@ -1,18 +1,22 @@
-﻿# freefall-windows : la barre Ctrl+Espace qui fait cliquer et taper Freefall sur Windows.
-# https://github.com/AlanECE/freefall-windows (MIT) - Freefall : https://github.com/walidboulanouar/freefall (MIT)
+﻿# SkyCraft : la barre Ctrl+Espace qui fait cliquer et taper une IA sur ton PC Windows
+# (alternative gratuite et open source a OpenAI Skydive).
+# https://github.com/AlanECE/skycraft (MIT) - moteur : Freefall https://github.com/walidboulanouar/freefall (MIT)
 #  - Ctrl+Espace n'importe ou, tu tapes (ou dictes) ta tache, Tab = mode AUTO / MANUEL, Entree = go.
+#  - Memoire : chaque conversation garde ce qui a deja ete fait ; la tache suivante reprend la ou l'agent
+#    s'est arrete. « + Nouvelle » repart de zero, « Historique » rouvre une ancienne conversation.
+#  - La poignee en bas au centre deplace la barre (le bandeau aussi) ; la position est retenue.
 #  - Rouage : fournisseur (Anthropic / OpenAI / OpenRouter), cle API (chiffree par Windows, DPAPI), modele.
-#  - Freefall tourne SANS terminal ; un bandeau (qui ne prend jamais le focus) montre ce qu'il fait + les tokens.
+#  - L'agent tourne SANS terminal ; un bandeau (qui ne prend jamais le focus) montre ce qu'il fait + les tokens.
 #  - MANUEL : quand il demande, Entree = oui, N = non (aucun clic : la souris l'interromprait).
 #  - Ctrl+Espace pendant qu'il travaille = l'arreter. Echap deux fois marche aussi.
-# Reglages : %LOCALAPPDATA%\FreefallWindows (modele.txt, mode.txt, consignes.txt, tokens.txt, runs\).
-# Cles : %APPDATA%\FreefallBarre (chiffrees pour ton compte Windows).
+# Reglages : %LOCALAPPDATA%\SkyCraft (modele.txt, mode.txt, consignes.txt, tokens.txt, conversations\, runs\).
+# Cles : %APPDATA%\SkyCraft (chiffrees pour ton compte Windows).
 $ErrorActionPreference = 'Stop'
-$mutex = New-Object System.Threading.Mutex($false, 'Local\FreefallWindowsBarreCtrlEspace')
+$mutex = New-Object System.Threading.Mutex($false, 'Local\SkyCraftCtrlEspace')
 if (-not $mutex.WaitOne(0)) { exit }
 
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing, System.Security
-Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing, System.Security -TypeDefinition @'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, System.Security, System.Web.Extensions
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing, System.Security, System.Web.Extensions -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -24,6 +28,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 public static class Ui {
@@ -104,14 +109,36 @@ public class FenetreRonde : Form {
     // Deplacer la fenetre en la tirant par le fond.
     [DllImport("user32.dll")] static extern bool ReleaseCapture();
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, int w, int l);
-    protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) { ReleaseCapture(); SendMessage(Handle, 0xA1, 2, 0); } }
+    public event Action Deplace;
+    // Glisser la fenetre (bloque jusqu'au relachement de la souris), puis prevenir pour retenir la position.
+    public void Glisser() { ReleaseCapture(); SendMessage(Handle, 0xA1, 2, 0); if (Deplace != null) Deplace(); }
+    protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button == MouseButtons.Left) Glisser(); }
+}
+
+// Poignee de glisser-deposer (en bas au centre) : on attrape, on deplace, la position est retenue.
+public class Poignee : Control {
+    public Poignee() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+        BackColor = Color.Transparent; Size = new Size(64, 14); Cursor = Cursors.SizeAll; }
+    bool survol;
+    protected override void OnMouseEnter(EventArgs e) { survol = true; Invalidate(); }
+    protected override void OnMouseLeave(EventArgs e) { survol = false; Invalidate(); }
+    protected override void OnPaint(PaintEventArgs e) {
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using (GraphicsPath p = Ui.Rond(new Rectangle(8, 4, Width - 17, 6), 3))
+        using (SolidBrush b = new SolidBrush(survol ? Ui.Violet : Color.FromArgb(78, 78, 92))) e.Graphics.FillPath(b, p);
+    }
+    protected override void OnMouseDown(MouseEventArgs e) {
+        base.OnMouseDown(e);
+        FenetreRonde f = FindForm() as FenetreRonde;
+        if (e.Button == MouseButtons.Left && f != null) f.Glisser();
+    }
 }
 
 // Bandeau d'etat : toujours devant, ne prend jamais le focus.
 public class Bandeau : FenetreRonde {
     public Label L1, L2, L3;
     public Bandeau() {
-        Size = new Size(780, 74); Opacity = 0.96;
+        Size = new Size(780, 86); Opacity = 0.96;
         Rectangle wa = Screen.PrimaryScreen.WorkingArea;
         Location = new Point(wa.X + (wa.Width - Width) / 2, wa.Bottom - Height - 24);
         L1 = new Label(); L1.ForeColor = Ui.Gris; L1.Font = new Font("Segoe UI", 9); L1.Location = new Point(18, 10); L1.Size = new Size(480, 18);
@@ -119,7 +146,8 @@ public class Bandeau : FenetreRonde {
         L2 = new Label(); L2.ForeColor = Ui.Texte; L2.Font = new Font("Segoe UI Semibold", 12.5f); L2.Location = new Point(18, 32); L2.Size = new Size(744, 30); L2.AutoEllipsis = true;
         Croix = new Label(); Croix.Text = "✕"; Croix.ForeColor = Color.FromArgb(255, 150, 160); Croix.Font = new Font("Segoe UI Symbol", 11);
         Croix.Size = new Size(28, 24); Croix.Location = new Point(Width - 36, 6); Croix.TextAlign = ContentAlignment.MiddleCenter; Croix.Cursor = Cursors.Hand;
-        Controls.Add(L1); Controls.Add(L2); Controls.Add(L3); Controls.Add(Croix);
+        Poignee g = new Poignee(); g.Location = new Point((Width - g.Width) / 2, 69);
+        Controls.Add(L1); Controls.Add(L2); Controls.Add(L3); Controls.Add(Croix); Controls.Add(g);
     }
     public Label Croix;
     protected override bool ShowWithoutActivation { get { return true; } }
@@ -129,8 +157,27 @@ public class Bandeau : FenetreRonde {
 }
 
 public static class Reglages {
-    public static string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FreefallWindows");
-    static string CleDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FreefallBarre");
+    public static string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SkyCraft");
+    static string CleDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SkyCraft");
+    static string AncienneCleDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FreefallBarre");
+    // Reprend les reglages de l'ancienne version (freefall-windows) au premier lancement.
+    public static void Migrer() {
+        Directory.CreateDirectory(Dir);
+        string vieux = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FreefallWindows");
+        foreach (string n in new string[] { "modele.txt", "mode.txt", "tokens.txt" }) {
+            string a = Path.Combine(vieux, n), b = Path.Combine(Dir, n);
+            try { if (File.Exists(a) && !File.Exists(b)) File.Copy(a, b); } catch { }
+        }
+    }
+    public static Point? LirePos(string nom) {
+        try {
+            string[] p = File.ReadAllText(Path.Combine(Dir, "position-" + nom + ".txt")).Trim().Split(' ');
+            Point pt = new Point(int.Parse(p[0]), int.Parse(p[1]));
+            foreach (Screen sc in Screen.AllScreens) if (sc.WorkingArea.Contains(pt.X + 40, pt.Y + 20)) return pt;
+        } catch { }
+        return null;
+    }
+    public static void SauverPos(string nom, Point p) { try { File.WriteAllText(Path.Combine(Dir, "position-" + nom + ".txt"), p.X + " " + p.Y); } catch { } }
     public static readonly string[] Fournisseurs = { "anthropic", "openai", "openrouter" };
     public static readonly string[] NomsFournisseurs = { "Anthropic", "OpenAI", "OpenRouter" };
     public static readonly string[] EnvCle = { "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY" };
@@ -174,6 +221,7 @@ public static class Reglages {
     }
     public static string LireCle(string f) {
         string p = Path.Combine(CleDir, f + ".key");
+        if (!File.Exists(p)) p = Path.Combine(AncienneCleDir, f + ".key");
         if (!File.Exists(p)) return null;
         try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(p), null, DataProtectionScope.CurrentUser)); } catch { return null; }
     }
@@ -287,7 +335,109 @@ public class FenetreReglages : FenetreRonde {
     }
 }
 
-public class BarreFreefall {
+public class Echange {
+    public string Tache { get; set; }
+    public string Resultat { get; set; }
+    public List<string> Actions { get; set; }
+    public string Date { get; set; }
+}
+public class Conversation {
+    public string Id { get; set; }
+    public string Debut { get; set; }
+    public List<Echange> Echanges { get; set; }
+    public string Titre() { return Echanges != null && Echanges.Count > 0 ? Echanges[0].Tache : "(vide)"; }
+}
+
+// Memoire : une conversation = la suite des taches deja faites ; elle est rappelee a l'agent a chaque nouvelle tache.
+public static class Memoire {
+    static string D { get { return Path.Combine(Reglages.Dir, "conversations"); } }
+    static string FichierCourant { get { return Path.Combine(Reglages.Dir, "conversation-courante.txt"); } }
+    static JavaScriptSerializer J = new JavaScriptSerializer();
+    public static Conversation Courante;
+    public static void Charger() {
+        string id = null;
+        try { if (File.Exists(FichierCourant)) id = File.ReadAllText(FichierCourant).Trim(); } catch { }
+        Courante = string.IsNullOrEmpty(id) ? null : Lire(id);
+        if (Courante == null) Nouvelle();
+    }
+    public static Conversation Lire(string id) {
+        try {
+            string p = Path.Combine(D, id + ".json");
+            if (!File.Exists(p)) return null;
+            Conversation c = J.Deserialize<Conversation>(File.ReadAllText(p, Encoding.UTF8));
+            if (c.Echanges == null) c.Echanges = new List<Echange>();
+            return c;
+        } catch { return null; }
+    }
+    public static void Nouvelle() {
+        Courante = new Conversation { Id = DateTime.Now.ToString("yyyyMMdd-HHmmss"), Debut = DateTime.Now.ToString("dd/MM HH:mm"), Echanges = new List<Echange>() };
+        Marquer();
+    }
+    public static void Ouvrir(Conversation c) { Courante = c; Marquer(); }
+    static void Marquer() { try { Directory.CreateDirectory(Reglages.Dir); File.WriteAllText(FichierCourant, Courante.Id); } catch { } }
+    public static void Ajouter(Echange e) {
+        Courante.Echanges.Add(e);
+        try { Directory.CreateDirectory(D); File.WriteAllText(Path.Combine(D, Courante.Id + ".json"), J.Serialize(Courante), new UTF8Encoding(false)); } catch { }
+        Marquer();
+    }
+    public static List<Conversation> Liste(int n) {
+        List<Conversation> L = new List<Conversation>();
+        if (!Directory.Exists(D)) return L;
+        FileInfo[] fs = new DirectoryInfo(D).GetFiles("*.json");
+        Array.Sort(fs, (a, b) => b.LastWriteTime.CompareTo(a.LastWriteTime));
+        foreach (FileInfo f in fs) {
+            Conversation c = Lire(Path.GetFileNameWithoutExtension(f.Name));
+            if (c != null && c.Echanges.Count > 0) L.Add(c);
+            if (L.Count >= n) break;
+        }
+        return L;
+    }
+    public static string Court(string s, int n) { s = (s ?? "").Replace("\r", " ").Replace("\n", " ").Trim(); return s.Length > n ? s.Substring(0, n) + "…" : s; }
+    // Ce que l'agent doit savoir de la conversation (les 6 derniers echanges, 3 800 caracteres au plus).
+    public static string Contexte() {
+        if (Courante == null || Courante.Echanges.Count == 0) return "";
+        StringBuilder sb = new StringBuilder(" -- Earlier in this same conversation (already done; the screen now shows the result: continue from there and do not redo it unless the user asks): ");
+        int k = 1;
+        for (int i = Math.Max(0, Courante.Echanges.Count - 6); i < Courante.Echanges.Count; i++) {
+            Echange e = Courante.Echanges[i];
+            sb.Append("(" + (k++) + ") User asked: " + Court(e.Tache, 300) + " => Result: " + Court(e.Resultat, 300));
+            if (e.Actions != null && e.Actions.Count > 0) sb.Append(" ; actions: " + Court(string.Join(" ; ", e.Actions.ToArray()), 400));
+            sb.Append(". ");
+        }
+        string r = sb.ToString();
+        return r.Length > 3800 ? " -- " + r.Substring(r.Length - 3790) : r;
+    }
+}
+
+public class FenetreHistorique : FenetreRonde {
+    public Conversation Choix;
+    public FenetreHistorique(Form parent) {
+        List<Conversation> L = Memoire.Liste(10);
+        Size = new Size(parent.Width, 66 + Math.Max(1, L.Count) * 44 + 14);
+        Location = new Point(parent.Left, parent.Bottom + 10);
+        Label t = new Label(); t.Text = "Historique des conversations"; t.ForeColor = Ui.Texte; t.Font = new Font("Segoe UI Semibold", 12);
+        t.Location = new Point(20, 16); t.AutoSize = true; Controls.Add(t);
+        Pastille x = new Pastille(); x.Text = "✕"; x.Font = new Font("Segoe UI Symbol", 11); x.Size = new Size(36, 30); x.Location = new Point(Width - 56, 12);
+        x.Remplissage = Color.FromArgb(44, 26, 30); x.Contour = Color.FromArgb(90, 44, 52); x.ForeColor = Color.FromArgb(255, 150, 160); x.Cursor = Cursors.Hand;
+        x.Click += delegate { Close(); }; Controls.Add(x);
+        if (L.Count == 0) {
+            Label v = new Label(); v.Text = "Aucune conversation enregistrée pour l'instant."; v.ForeColor = Ui.Gris; v.Font = new Font("Segoe UI", 10);
+            v.Location = new Point(20, 64); v.AutoSize = true; Controls.Add(v);
+        }
+        for (int i = 0; i < L.Count; i++) {
+            Conversation c = L[i];
+            Pastille p = new Pastille(); p.Size = new Size(Width - 40, 36); p.Location = new Point(20, 60 + i * 44); p.Cursor = Cursors.Hand;
+            p.Text = c.Debut + "   ·   " + Memoire.Court(c.Titre(), 70) + "   ·   " + c.Echanges.Count + (c.Echanges.Count > 1 ? " échanges" : " échange");
+            if (Memoire.Courante != null && c.Id == Memoire.Courante.Id) { p.Contour = Ui.Violet; p.ForeColor = Ui.Violet; }
+            p.Click += delegate { Choix = c; Close(); };
+            Controls.Add(p);
+        }
+        KeyPreview = true;
+        KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Close(); };
+    }
+}
+
+public class SkyCraftBarre {
     // Le cerveau Python installe par le MSI officiel de Freefall.
     static string TrouverPython() {
         string env = Environment.GetEnvironmentVariable("FREEFALL_PYTHON");
@@ -305,12 +455,13 @@ public class BarreFreefall {
     static string Dir = Reglages.Dir;
     const int HK_BARRE = 1, HK_OUI = 2, HK_NON = 3;
 
-    HotkeyWin hk; FenetreRonde saisie; TextBox box; Pastille pMode, pModele, pRouage; Label lblTokens; Bandeau band;
+    HotkeyWin hk; FenetreRonde saisie; TextBox box; Pastille pMode, pModele, pRouage, pNouvelle, pHisto; Label lblTokens, lblConv; Bandeau band;
+    string tacheCourante, resultatRun; List<string> actionsRun = new List<string>(); bool arretUser;
     Process proc; bool manuel; bool enQuestion; StreamWriter log;
     System.Windows.Forms.Timer cacheTimer, tokTimer;
     string jsonl; long jsonlPos; string reste = ""; long tokIn, tokOut; double[] prix; bool bandFerme;
 
-    public static void Run(bool montrer) { new BarreFreefall().Start(montrer); }
+    public static void Run(bool montrer) { new SkyCraftBarre().Start(montrer); }
 
     void LireMode() { string f = Path.Combine(Dir, "mode.txt"); manuel = File.Exists(f) && File.ReadAllText(f).Trim().ToLower() == "manuel"; }
     void EcrireMode() { File.WriteAllText(Path.Combine(Dir, "mode.txt"), manuel ? "manuel" : "auto"); }
@@ -326,19 +477,24 @@ public class BarreFreefall {
         lblTokens.Text = "Dernière " + Ui.Court(t[0]) + " tk " + Prix.Texte(d[0]) + "  ·  Total " + Ui.Court(t[1]) + " tk " + Prix.Texte(d[1]); }
 
     void Start(bool montrer) {
-        Directory.CreateDirectory(Dir);
+        Reglages.Migrer();
+        Memoire.Charger();
         LireMode();
         hk = new HotkeyWin();
-        if (!hk.Register(HK_BARRE, 0x2, 0x20)) { MessageBox.Show("Ctrl+Espace est déjà pris par un autre logiciel (ou la barre tourne déjà).", "Freefall"); return; }
+        if (!hk.Register(HK_BARRE, 0x2, 0x20)) { MessageBox.Show("Ctrl+Espace est déjà pris par un autre logiciel (ou SkyCraft, ou l'ancienne barre Freefall, tourne déjà).", "SkyCraft"); return; }
         hk.Pressed += OnHotkey;
 
-        saisie = new FenetreRonde(); saisie.Text = "Freefall"; saisie.Size = new Size(780, 164);
+        saisie = new FenetreRonde(); saisie.Text = "SkyCraft"; saisie.Size = new Size(780, 214);
         Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-        saisie.Location = new Point(wa.X + (wa.Width - saisie.Width) / 2, wa.Y + 60);
+        Point? pb = Reglages.LirePos("barre");
+        saisie.Location = pb.HasValue ? pb.Value : new Point(wa.X + (wa.Width - saisie.Width) / 2, wa.Y + 60);
+        saisie.Deplace += delegate { Reglages.SauverPos("barre", saisie.Location); };
 
-        Label titre = new Label(); titre.Text = "Freefall"; titre.ForeColor = Ui.Texte; titre.Font = new Font("Segoe UI Semibold", 12);
-        titre.Location = new Point(20, 14); titre.AutoSize = true;
-        Label point = new Label(); point.Text = "●"; point.ForeColor = Ui.Violet; point.Font = new Font("Segoe UI", 9); point.Location = new Point(96, 19); point.AutoSize = true;
+        PictureBox logo = new PictureBox(); logo.Size = new Size(26, 26); logo.Location = new Point(18, 14); logo.SizeMode = PictureBoxSizeMode.Zoom;
+        try { string lp = Path.Combine(Dir, "skycraft-64.png"); if (File.Exists(lp)) logo.Image = Image.FromFile(lp); } catch { }
+        Label titre = new Label(); titre.Text = "SkyCraft"; titre.ForeColor = Ui.Texte; titre.Font = new Font("Segoe UI Semibold", 12);
+        titre.Location = new Point(48, 14); titre.AutoSize = true;
+        Label point = new Label(); point.Text = "●"; point.ForeColor = Ui.Violet; point.Font = new Font("Segoe UI", 9); point.Location = new Point(132, 19); point.AutoSize = true;
 
         pRouage = new Pastille(); pRouage.Text = "⚙"; pRouage.Font = new Font("Segoe UI Symbol", 13); pRouage.Size = new Size(36, 30);
         Pastille pFermer = new Pastille(); pFermer.Text = "✕"; pFermer.Font = new Font("Segoe UI Symbol", 11); pFermer.Size = new Size(36, 30);
@@ -361,11 +517,22 @@ public class BarreFreefall {
         lblTokens = new Label(); lblTokens.ForeColor = Ui.Violet; lblTokens.Font = new Font("Segoe UI Semibold", 9);
         lblTokens.Size = new Size(300, 20); lblTokens.Location = new Point(saisie.Width - 20 - 300, 123); lblTokens.TextAlign = ContentAlignment.TopRight;
 
-        saisie.Controls.AddRange(new Control[] { titre, point, pRouage, pModele, champ, pMode, aide, lblTokens });
+        // Memoire : la conversation en cours, « + Nouvelle » et « Historique ».
+        lblConv = new Label(); lblConv.ForeColor = Ui.Gris; lblConv.Font = new Font("Segoe UI", 9); lblConv.AutoEllipsis = true;
+        lblConv.Location = new Point(20, 158); lblConv.Size = new Size(500, 20);
+        pHisto = new Pastille(); pHisto.Text = "Historique"; pHisto.Size = new Size(108, 26); pHisto.Location = new Point(saisie.Width - 20 - 108, 154); pHisto.Cursor = Cursors.Hand;
+        pHisto.Click += delegate { OuvrirHistorique(); };
+        pNouvelle = new Pastille(); pNouvelle.Text = "+ Nouvelle"; pNouvelle.Size = new Size(108, 26); pNouvelle.Location = new Point(pHisto.Left - 8 - 108, 154); pNouvelle.Cursor = Cursors.Hand;
+        pNouvelle.ForeColor = Ui.Violet; pNouvelle.Click += delegate { Memoire.Nouvelle(); MajConv(); box.Focus(); };
+        Poignee grip = new Poignee(); grip.Location = new Point((saisie.Width - grip.Width) / 2, 194);
+
+        saisie.Controls.AddRange(new Control[] { logo, titre, point, pRouage, pModele, champ, pMode, aide, lblTokens, lblConv, pNouvelle, pHisto, grip });
         box.KeyDown += OnBoxKey;
-        MajMode(); MajModele(); MajTokens();
+        MajMode(); MajModele(); MajTokens(); MajConv();
 
         band = new Bandeau();
+        Point? pd = Reglages.LirePos("bandeau"); if (pd.HasValue) band.Location = pd.Value;
+        band.Deplace += delegate { Reglages.SauverPos("bandeau", band.Location); };
         band.Croix.Click += delegate { bandFerme = true; band.Hide(); };
         cacheTimer = new System.Windows.Forms.Timer(); cacheTimer.Interval = 7000;
         cacheTimer.Tick += delegate { cacheTimer.Stop(); if (proc == null) band.Hide(); };
@@ -379,8 +546,23 @@ public class BarreFreefall {
     }
 
     public void MontrerBarre() {
-        box.Text = ""; LireMode(); MajMode(); MajModele(); MajTokens();
+        box.Text = ""; LireMode(); MajMode(); MajModele(); MajTokens(); MajConv();
         saisie.Show(); saisie.Activate(); box.Focus();
+    }
+
+    void MajConv() {
+        Conversation c = Memoire.Courante;
+        if (c == null || c.Echanges.Count == 0) { lblConv.Text = "Nouvelle conversation  ·  la tâche suivante reprendra là où il s'est arrêté"; lblConv.ForeColor = Ui.Gris; return; }
+        Echange d = c.Echanges[c.Echanges.Count - 1];
+        lblConv.Text = "Conversation  ·  " + c.Echanges.Count + (c.Echanges.Count > 1 ? " échanges" : " échange") + "  ·  dernier : " + Memoire.Court(string.IsNullOrEmpty(d.Resultat) ? d.Tache : d.Resultat, 80);
+        lblConv.ForeColor = Color.FromArgb(185, 170, 255);
+    }
+
+    void OuvrirHistorique() {
+        FenetreHistorique h = new FenetreHistorique(saisie);
+        h.ShowDialog(saisie);
+        if (h.Choix != null) Memoire.Ouvrir(h.Choix);
+        MajConv(); saisie.Activate(); box.Focus();
     }
 
     void OuvrirReglages() {
@@ -392,6 +574,7 @@ public class BarreFreefall {
 
     void OnBoxKey(object s, KeyEventArgs e) {
         if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; saisie.Hide(); }
+        else if (e.KeyCode == Keys.N && e.Control) { e.SuppressKeyPress = true; Memoire.Nouvelle(); MajConv(); }
         else if (e.KeyCode == Keys.Tab) { e.SuppressKeyPress = true; manuel = !manuel; EcrireMode(); MajMode(); }
         else if (e.KeyCode == Keys.Return) {
             e.SuppressKeyPress = true;
@@ -424,11 +607,11 @@ public class BarreFreefall {
         string PY = TrouverPython();
         bandFerme = false;
         if (PY == null) {
-            Afficher("Freefall  ·  introuvable", "Freefall n'est pas installé : relance install.ps1 (voir le README).", Color.FromArgb(255, 120, 120));
+            Afficher("SkyCraft  ·  moteur introuvable", "Le moteur Freefall n'est pas installé : relance install.ps1 (voir le README).", Color.FromArgb(255, 120, 120));
             cacheTimer.Stop(); cacheTimer.Start(); return;
         }
         if (!Reglages.ACle(f)) {
-            Afficher("Freefall  ·  clé API manquante", "Aucune clé pour " + Reglages.NomLisible(spec) + " : clique sur le rouage et colle ta clé.", Ui.Orange);
+            Afficher("SkyCraft  ·  clé API manquante", "Aucune clé pour " + Reglages.NomLisible(spec) + " : clique sur le rouage et colle ta clé.", Ui.Orange);
             cacheTimer.Stop(); cacheTimer.Start();
             MontrerBarre(); box.Text = tache; OuvrirReglages(); return;
         }
@@ -437,7 +620,8 @@ public class BarreFreefall {
         log.AutoFlush = true;
         string cons = "";
         try { string cf = Path.Combine(Dir, "consignes.txt"); if (File.Exists(cf)) cons = File.ReadAllText(cf).Trim(); } catch { }
-        string t = (cons.Length > 0 ? "Task: " + tache + " -- Standing instructions: " + cons : tache).Replace("\"", "'");
+        string t = ("Task: " + tache + Memoire.Contexte() + (cons.Length > 0 ? " -- Standing instructions: " + cons : "")).Replace("\"", "'");
+        tacheCourante = tache; resultatRun = null; actionsRun = new List<string>(); arretUser = false;
         string args = "-I -B -u -X utf8 -m freefall.cli run --live --yes-live --display 1 --decider local --max-turns 40"
             + " --provider \"" + spec + "\" --runs-dir \"" + Path.Combine(Dir, "runs") + "\""
             + (manuel ? "" : " --no-confirm") + " --text \"" + t + "\"";
@@ -448,13 +632,13 @@ public class BarreFreefall {
         int i = Array.IndexOf(Reglages.Fournisseurs, f);
         string cle = Reglages.LireCle(f);
         if (i >= 0 && cle != null) psi.EnvironmentVariables[Reglages.EnvCle[i]] = cle;
-        log.WriteLine("tache: " + tache); log.WriteLine("args: " + args);
+        log.WriteLine("tache: " + tache); log.WriteLine("conversation: " + Memoire.Courante.Id + " (" + Memoire.Courante.Echanges.Count + " echanges avant)"); log.WriteLine("args: " + args);
         jsonl = null; jsonlPos = 0; reste = ""; tokIn = 0; tokOut = 0; prix = null; bandFerme = false;
         new Thread(() => { double[] p = Prix.Pour(spec); band.BeginInvoke((Action)(() => { prix = p; MajBandeauTokens(); })); }) { IsBackground = true }.Start();
         proc = new Process(); proc.StartInfo = psi; proc.EnableRaisingEvents = true;
         proc.Exited += delegate { band.BeginInvoke((Action)Fini); };
         proc.Start();
-        Afficher("Freefall  ·  " + (manuel ? "MANUEL" : "AUTO") + "  ·  " + Reglages.NomLisible(spec) + "  ·  Ctrl+Espace = stop",
+        Afficher("SkyCraft  ·  " + (manuel ? "MANUEL" : "AUTO") + "  ·  " + Reglages.NomLisible(spec) + (Memoire.Courante.Echanges.Count > 0 ? "  ·  suite (" + Memoire.Courante.Echanges.Count + ")" : "") + "  ·  Ctrl+Espace = stop",
                  "Je regarde l'écran...  (lâche la souris)", Ui.Texte);
         MajBandeauTokens();
         tokTimer.Start();
@@ -503,10 +687,14 @@ public class BarreFreefall {
         string s = l;
         int b = s.IndexOf("] ");
         if (s.StartsWith("[") && b > 0) s = s.Substring(b + 2);
-        if (s.StartsWith("cmd ")) { int sp = s.IndexOf("  "); Afficher(null, "→  " + (sp > 0 ? s.Substring(sp).Trim() : s), Ui.Texte); }
-        else if (s.StartsWith("say: ")) Afficher(null, s.Substring(5).Trim('"'), Color.FromArgb(150, 200, 255));
+        if (s.StartsWith("cmd ")) {
+            int sp = s.IndexOf("  "); string act = sp > 0 ? s.Substring(sp).Trim() : s;
+            Afficher(null, "→  " + act, Ui.Texte);
+            if ((act.StartsWith("type ") || act.StartsWith("press ") || act.StartsWith("open ") || act.StartsWith("done ")) && actionsRun.Count < 40) actionsRun.Add(Memoire.Court(act, 120));
+        }
+        else if (s.StartsWith("say: ")) { Afficher(null, s.Substring(5).Trim('"'), Color.FromArgb(150, 200, 255)); if (actionsRun.Count < 40) actionsRun.Add("said " + Memoire.Court(s.Substring(5), 160)); }
         else if (s.StartsWith("interrupted")) Afficher(null, "En pause : je reprends quand tu lâches souris et clavier...", Ui.Orange);
-        else if (s.StartsWith("result:")) Afficher(null, "✓  " + s.Substring(7).Trim(), Ui.Vert);
+        else if (s.StartsWith("result:")) { resultatRun = s.Substring(7).Trim(); Afficher(null, "✓  " + resultatRun, Ui.Vert); }
         else if (s.StartsWith("error") || s.StartsWith("refusing") || s.Contains("Traceback")) Afficher(null, s, Color.FromArgb(255, 120, 120));
     }
 
@@ -516,7 +704,7 @@ public class BarreFreefall {
         enQuestion = true;
         hk.Register(HK_OUI, 0, 0x0D);
         hk.Register(HK_NON, 0, 0x4E);
-        Afficher("Freefall te demande  ·  ENTRÉE = oui   ·   N = non   (ne touche pas la souris)", q, Ui.Orange);
+        Afficher("SkyCraft te demande  ·  ENTRÉE = oui   ·   N = non   (ne touche pas la souris)", q, Ui.Orange);
     }
 
     void Repondre(bool oui) {
@@ -528,7 +716,7 @@ public class BarreFreefall {
         Afficher(null, oui ? "OK, je continue..." : "Refusé, je cherche autrement...", Ui.Texte);
     }
 
-    void Arreter() { try { if (proc != null && !proc.HasExited) proc.Kill(); } catch { } }
+    void Arreter() { arretUser = true; try { if (proc != null && !proc.HasExited) proc.Kill(); } catch { } }
 
     void Fini() {
         if (enQuestion) { enQuestion = false; hk.Unregister(HK_OUI); hk.Unregister(HK_NON); }
@@ -539,11 +727,16 @@ public class BarreFreefall {
         double c = Cout();
         Reglages.EcrireTokens(tokIn + tokOut, t[1] + tokIn + tokOut, Math.Max(c, 0), d[1] + Math.Max(c, 0));
         if (log != null) { log.WriteLine("exit=" + code + " tokens_in=" + tokIn + " tokens_out=" + tokOut + " cout_usd=" + c); log.Close(); log = null; }
-        band.L1.Text = "Freefall  ·  terminé  ·  " + Ui.Court(tokIn) + " entrée + " + Ui.Court(tokOut) + " sortie  ·  " + Prix.Texte(c);
+        // Memoire : cette tache rejoint la conversation, la suivante la connaitra.
+        List<string> der = actionsRun.Count > 12 ? actionsRun.GetRange(actionsRun.Count - 12, 12) : actionsRun;
+        Memoire.Ajouter(new Echange { Tache = tacheCourante, Date = DateTime.Now.ToString("dd/MM HH:mm"), Actions = new List<string>(der),
+            Resultat = resultatRun ?? (arretUser ? "arrêté par l'utilisateur avant la fin" : "terminé sans résumé (code " + code + ")") });
+        MajConv();
+        band.L1.Text = "SkyCraft  ·  terminé  ·  " + Ui.Court(tokIn) + " entrée + " + Ui.Court(tokOut) + " sortie  ·  " + Prix.Texte(c) + "  ·  Ctrl+Espace pour la suite";
         cacheTimer.Stop(); cacheTimer.Start();
     }
 }
 '@
 
-try { [BarreFreefall]::Run($env:FREEFALL_BARRE_MONTRER -eq '1') }
+try { [SkyCraftBarre]::Run($env:SKYCRAFT_MONTRER -eq '1') }
 finally { $mutex.ReleaseMutex() }

@@ -1,4 +1,4 @@
-# freefall-windows : reglages Freefall ecrits par install.ps1 (supprime par uninstall.ps1)
+﻿# SkyCraft : reglages du moteur Freefall ecrits par install.ps1 (supprime par uninstall.ps1)
 # Image de l'ecran en pleine definition (1920 px) au lieu de 1280 : clics plus precis.
 max_edge = 1920
 jpeg_quality = 85

@@ -1,9 +1,9 @@
-# freefall-windows - installe Freefall (MSI officiel v0.3.0) + la barre Ctrl+Espace qui clique et tape.
+# SkyCraft - installe le moteur Freefall (MSI officiel v0.3.0) + la barre SkyCraft (Ctrl+Espace) qui clique et tape.
 # Colle cette ligne dans PowerShell (pas besoin d'etre administrateur, Windows te demandera l'accord pour le MSI) :
-#   irm https://raw.githubusercontent.com/AlanECE/freefall-windows/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/AlanECE/skycraft/main/install.ps1 | iex
 # Ou, depuis un clone du depot :  powershell -ExecutionPolicy Bypass -File .\install.ps1
 
-function Install-FreefallWindows {
+function Install-SkyCraft {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -11,16 +11,16 @@ function Install-FreefallWindows {
     $Version  = 'v0.3.0'
     $MsiName  = 'Freefall-windows-x64.msi'
     $Release  = "https://github.com/walidboulanouar/freefall/releases/download/$Version"
-    $RawBase  = 'https://raw.githubusercontent.com/AlanECE/freefall-windows/main'
-    $Dir      = Join-Path $env:LOCALAPPDATA 'FreefallWindows'
+    $RawBase  = 'https://raw.githubusercontent.com/AlanECE/skycraft/main'
+    $Dir      = Join-Path $env:LOCALAPPDATA 'SkyCraft'
     $CfgDir   = Join-Path $env:USERPROFILE '.config\freefall'
-    $Barre    = Join-Path $Dir 'barre-freefall.ps1'
+    $Barre    = Join-Path $Dir 'skycraft.ps1'
     $Startup  = [Environment]::GetFolderPath('Startup')
     $Programs = [Environment]::GetFolderPath('Programs')
     $Local    = $null
-    if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'barre-freefall.ps1'))) { $Local = $PSScriptRoot }
+    if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'skycraft.ps1'))) { $Local = $PSScriptRoot }
 
-    function Step($t) { Write-Host ''; Write-Host "> $t" -ForegroundColor Cyan }
+    function Step($t) { Write-Host ''; Write-Host "> $t" -ForegroundColor Magenta }
     function Find-Python {
         foreach ($b in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, (Join-Path $env:LOCALAPPDATA 'Programs'))) {
             if ($b) { $p = Join-Path $b 'Freefall\brain\python\python.exe'; if (Test-Path $p) { return $p } }
@@ -32,15 +32,17 @@ function Install-FreefallWindows {
         else { Invoke-WebRequest -UseBasicParsing -Uri "$RawBase/$name" -OutFile $dest }
     }
 
-    if (-not [Environment]::Is64BitOperatingSystem) { throw 'Freefall pour Windows demande un Windows 64 bits.' }
+    Write-Host ''
+    Write-Host '  SkyCraft  -  l alternative gratuite et open source a OpenAI Skydive, sur Windows' -ForegroundColor Magenta
+    if (-not [Environment]::Is64BitOperatingSystem) { throw 'SkyCraft demande un Windows 64 bits.' }
 
-    # 1. Freefall officiel (MSI de la release GitHub, empreinte SHA-256 verifiee)
+    # 1. Le moteur : Freefall officiel (MSI de la release GitHub, empreinte SHA-256 verifiee)
     $py = Find-Python
     if ($py) {
-        Step "Freefall est deja installe ($py)"
+        Step "Moteur Freefall deja installe ($py)"
     } else {
-        Step "Telechargement de Freefall $Version (MSI officiel, ~31 Mo)"
-        $tmp = Join-Path $env:TEMP 'freefall-windows-install'
+        Step "Telechargement du moteur Freefall $Version (MSI officiel, ~31 Mo)"
+        $tmp = Join-Path $env:TEMP 'skycraft-install'
         New-Item -ItemType Directory -Force $tmp | Out-Null
         $msi = Join-Path $tmp $MsiName
         Invoke-WebRequest -UseBasicParsing -Uri "$Release/$MsiName" -OutFile $msi
@@ -52,7 +54,7 @@ function Install-FreefallWindows {
         $actual = (Get-FileHash -Algorithm SHA256 $msi).Hash.ToLower()
         if ($expected -ne $actual) { Remove-Item $msi -Force; throw "Empreinte SHA-256 differente : MSI supprime, installation arretee. Attendu $expected, recu $actual" }
         Write-Host "  Empreinte SHA-256 verifiee : $actual" -ForegroundColor Green
-        Step 'Installation de Freefall (accepte la demande de Windows)'
+        Step 'Installation du moteur (accepte la demande de Windows)'
         $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qb', '/norestart') -Verb RunAs -Wait -PassThru
         if ($p.ExitCode -eq 1602) { throw 'Installation annulee.' }
         if (@(0, 3010) -notcontains $p.ExitCode) { throw "L'installeur Freefall a renvoye le code $($p.ExitCode)." }
@@ -61,24 +63,31 @@ function Install-FreefallWindows {
         Write-Host "  OK : $py" -ForegroundColor Green
     }
 
-    # 2. La barre Ctrl+Espace + les consignes permanentes
-    Step "Copie de la barre dans $Dir"
+    # 2. La barre SkyCraft (on arrete d'abord toute ancienne barre, sinon Ctrl+Espace serait deja pris)
+    Step "Installation de SkyCraft dans $Dir"
     Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -like '*barre-freefall.ps1*' } |
+        Where-Object { $_.CommandLine -like '*skycraft.ps1*' -or $_.CommandLine -like '*barre-freefall.ps1*' -or $_.CommandLine -like '*raccourci-freefall.ps1*' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    $sh = New-Object -ComObject WScript.Shell
+    foreach ($old in @((Join-Path $Startup 'Freefall Ctrl+Espace.lnk'), (Join-Path $Programs 'Freefall Ctrl+Espace.lnk'))) {
+        if (Test-Path $old) {
+            $a = $sh.CreateShortcut($old).Arguments
+            if ($a -like '*barre-freefall.ps1*' -or $a -like '*raccourci-freefall.ps1*') { Remove-Item $old -Force; Write-Host "  ancienne barre retiree : $old" }
+        }
+    }
     New-Item -ItemType Directory -Force (Join-Path $Dir 'runs') | Out-Null
-    Get-RepoFile 'barre-freefall.ps1' $Barre
+    Get-RepoFile 'skycraft.ps1' $Barre
+    Get-RepoFile 'assets/skycraft-64.png' (Join-Path $Dir 'skycraft-64.png')
+    Get-RepoFile 'assets/skycraft.ico' (Join-Path $Dir 'skycraft.ico')
     $cons = Join-Path $Dir 'consignes.txt'
     if (Test-Path $cons) { Write-Host '  consignes.txt deja la : garde tel quel' }
     else { Get-RepoFile 'consignes.txt' $cons }
-    $modele = Join-Path $Dir 'modele.txt'
-    if (-not (Test-Path $modele)) { Set-Content -Path $modele -Value 'openrouter:deepseek/deepseek-v4.1-flash-1214' -Encoding ASCII }
 
-    # 3. Reglages Freefall (seulement s'il n'y en a pas deja)
+    # 3. Reglages du moteur (seulement s'il n'y en a pas deja)
     $cfg = Join-Path $CfgDir 'config.toml'
-    if (Test-Path $cfg) { Step "config.toml existe deja : garde tel quel ($cfg)" }
+    if (Test-Path $cfg) { Step "config.toml existe deja : garde tel quel" }
     else {
-        Step "Ecriture de $cfg"
+        Step "Reglages du moteur ($cfg)"
         New-Item -ItemType Directory -Force $CfgDir | Out-Null
         Get-RepoFile 'config.toml' $cfg
     }
@@ -87,28 +96,29 @@ function Install-FreefallWindows {
     Step 'Raccourcis (demarrage avec Windows + menu Demarrer)'
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $barreArgs = "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Barre`""
-    $sh = New-Object -ComObject WScript.Shell
-    foreach ($lnk in @((Join-Path $Startup 'Freefall Ctrl+Espace.lnk'), (Join-Path $Programs 'Freefall Ctrl+Espace.lnk'))) {
+    foreach ($lnk in @((Join-Path $Startup 'SkyCraft.lnk'), (Join-Path $Programs 'SkyCraft.lnk'))) {
         $s = $sh.CreateShortcut($lnk)
         $s.TargetPath = $ps; $s.Arguments = $barreArgs; $s.WorkingDirectory = $Dir; $s.WindowStyle = 7
-        $s.Description = 'Barre Freefall (Ctrl+Espace)'
+        $s.IconLocation = (Join-Path $Dir 'skycraft.ico'); $s.Description = 'SkyCraft (Ctrl+Espace)'
         $s.Save()
     }
 
     # 5. Lancement
-    Step 'Lancement de la barre'
-    $env:FREEFALL_BARRE_MONTRER = '1'
+    Step 'Lancement de SkyCraft'
+    $env:SKYCRAFT_MONTRER = '1'
     Start-Process $ps -ArgumentList $barreArgs -WindowStyle Hidden
-    Remove-Item Env:\FREEFALL_BARRE_MONTRER -ErrorAction SilentlyContinue
+    Remove-Item Env:\SKYCRAFT_MONTRER -ErrorAction SilentlyContinue
 
     Write-Host ''
-    Write-Host 'C est pret.' -ForegroundColor Green
-    Write-Host '  Ctrl+Espace  = ouvrir la barre (n importe ou)'
-    Write-Host '  Rouage       = fournisseur (OpenRouter, Anthropic, OpenAI) + cle API + modele'
-    Write-Host '  Tab          = mode AUTO / MANUEL      Entree = lancer'
+    Write-Host 'SkyCraft est pret.' -ForegroundColor Green
+    Write-Host '  Ctrl+Espace   = ouvrir la barre (n importe ou)'
+    Write-Host '  Rouage        = fournisseur (OpenRouter, Anthropic, OpenAI) + cle API + modele'
+    Write-Host '  Tab           = mode AUTO / MANUEL      Entree = lancer'
+    Write-Host '  Memoire       = la tache suivante reprend la conversation ; + Nouvelle / Historique'
+    Write-Host '  Poignee       = en bas au centre, pour deplacer la barre'
     Write-Host '  Ctrl+Espace pendant une tache, ou Echap deux fois = tout arreter'
     Write-Host ''
     Write-Host 'Attention : l image de ton ecran part chez le fournisseur du modele. Mode MANUEL pour les comptes sensibles.' -ForegroundColor Yellow
 }
 
-Install-FreefallWindows
+Install-SkyCraft

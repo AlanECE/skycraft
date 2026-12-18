@@ -1,33 +1,33 @@
-# freefall-windows - desinstalle tout ce que install.ps1 a pose.
-#   irm https://raw.githubusercontent.com/AlanECE/freefall-windows/main/uninstall.ps1 | iex
-# Pour garder Freefall (le programme officiel) et ne retirer que la barre :
-#   $env:FREEFALL_GARDER_MSI = '1'; irm https://raw.githubusercontent.com/AlanECE/freefall-windows/main/uninstall.ps1 | iex
+﻿# SkyCraft - desinstalle tout ce que install.ps1 a pose.
+#   irm https://raw.githubusercontent.com/AlanECE/skycraft/main/uninstall.ps1 | iex
+# Pour garder le moteur Freefall (le programme officiel) et ne retirer que SkyCraft :
+#   $env:FREEFALL_GARDER_MSI = '1'; irm https://raw.githubusercontent.com/AlanECE/skycraft/main/uninstall.ps1 | iex
 
-function Uninstall-FreefallWindows {
+function Uninstall-SkyCraft {
     $ErrorActionPreference = 'Stop'
-    $Dir     = Join-Path $env:LOCALAPPDATA 'FreefallWindows'
-    $Keys    = Join-Path $env:APPDATA 'FreefallBarre'
+    $Dir     = Join-Path $env:LOCALAPPDATA 'SkyCraft'
+    $Keys    = Join-Path $env:APPDATA 'SkyCraft'
     $Cfg     = Join-Path $env:USERPROFILE '.config\freefall\config.toml'
     function Step($t) { Write-Host ''; Write-Host "> $t" -ForegroundColor Cyan }
 
-    Step 'Arret de la barre'
+    Step 'Arret de SkyCraft'
     Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -like '*barre-freefall.ps1*' } |
+        Where-Object { $_.CommandLine -like '*skycraft.ps1*' -or $_.CommandLine -like '*barre-freefall.ps1*' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
     Step 'Raccourcis'
-    foreach ($lnk in @((Join-Path ([Environment]::GetFolderPath('Startup')) 'Freefall Ctrl+Espace.lnk'),
-                       (Join-Path ([Environment]::GetFolderPath('Programs')) 'Freefall Ctrl+Espace.lnk'))) {
+    foreach ($lnk in @((Join-Path ([Environment]::GetFolderPath('Startup')) 'SkyCraft.lnk'),
+                       (Join-Path ([Environment]::GetFolderPath('Programs')) 'SkyCraft.lnk'))) {
         if (Test-Path $lnk) {
             $t = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).Arguments
-            if ($t -like '*FreefallWindows*barre-freefall.ps1*') { Remove-Item $lnk -Force; Write-Host "  supprime : $lnk" }
+            if ($t -like '*SkyCraft*skycraft.ps1*') { Remove-Item $lnk -Force; Write-Host "  supprime : $lnk" }
         }
     }
 
-    Step 'Reglages de la barre, historique des taches et cles API chiffrees'
+    Step 'Reglages, historique des conversations et cles API chiffrees'
     foreach ($d in @($Dir, $Keys)) { if (Test-Path $d) { Remove-Item $d -Recurse -Force; Write-Host "  supprime : $d" } }
 
-    if ((Test-Path $Cfg) -and ((Get-Content $Cfg -TotalCount 1) -like '*freefall-windows*')) {
+    if ((Test-Path $Cfg) -and ((Get-Content $Cfg -TotalCount 1) -like '*SkyCraft*')) {
         Remove-Item $Cfg -Force; Write-Host "  supprime : $Cfg"
     } elseif (Test-Path $Cfg) {
         Write-Host "  $Cfg n'a pas ete ecrit par install.ps1 : garde tel quel"
@@ -52,4 +52,4 @@ function Uninstall-FreefallWindows {
     Write-Host 'Termine. Pense a supprimer ta cle API sur le site du fournisseur si tu ne t en sers plus.' -ForegroundColor Green
 }
 
-Uninstall-FreefallWindows
+Uninstall-SkyCraft
