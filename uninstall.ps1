@@ -1,4 +1,4 @@
-﻿# SkyCraft - desinstalle tout ce que install.ps1 a pose.
+﻿# SkyCraft - desinstalle tout ce que install.ps1 ou SkyCraft-Setup.exe a pose.
 #   irm https://raw.githubusercontent.com/AlanECE/skycraft/main/uninstall.ps1 | iex
 # Pour garder le moteur Freefall (le programme officiel) et ne retirer que SkyCraft :
 #   $env:FREEFALL_GARDER_MSI = '1'; irm https://raw.githubusercontent.com/AlanECE/skycraft/main/uninstall.ps1 | iex
@@ -17,12 +17,16 @@ function Uninstall-SkyCraft {
 
     Step 'Raccourcis'
     foreach ($lnk in @((Join-Path ([Environment]::GetFolderPath('Startup')) 'SkyCraft.lnk'),
-                       (Join-Path ([Environment]::GetFolderPath('Programs')) 'SkyCraft.lnk'))) {
+                       (Join-Path ([Environment]::GetFolderPath('Programs')) 'SkyCraft.lnk'),
+                       (Join-Path ([Environment]::GetFolderPath('Desktop')) 'SkyCraft.lnk'))) {
         if (Test-Path $lnk) {
             $t = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk).Arguments
             if ($t -like '*SkyCraft*skycraft.ps1*') { Remove-Item $lnk -Force; Write-Host "  supprime : $lnk" }
         }
     }
+
+    # Entree « Applications installees » posee par SkyCraft-Setup.exe
+    Remove-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SkyCraft' -Recurse -Force -ErrorAction SilentlyContinue
 
     Step 'Reglages, historique des conversations et cles API chiffrees'
     foreach ($d in @($Dir, $Keys)) { if (Test-Path $d) { Remove-Item $d -Recurse -Force; Write-Host "  supprime : $d" } }
@@ -50,6 +54,7 @@ function Uninstall-SkyCraft {
     }
     Write-Host ''
     Write-Host 'Termine. Pense a supprimer ta cle API sur le site du fournisseur si tu ne t en sers plus.' -ForegroundColor Green
+    Write-Host 'Modeles locaux : ils restent sur ton disque tant que tu ne desinstalles pas Ollama (Parametres Windows > Applications).' -ForegroundColor Gray
 }
 
 Uninstall-SkyCraft

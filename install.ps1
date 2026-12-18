@@ -1,4 +1,5 @@
-# SkyCraft - installe le moteur Freefall (MSI officiel v0.3.0) + la barre SkyCraft (Ctrl+Espace) qui clique et tape.
+﻿# SkyCraft 1.1 - installe le moteur Freefall (MSI officiel v0.3.0) + la barre SkyCraft (Ctrl+Espace) qui clique et tape.
+# Plus simple : telecharge SkyCraft-Setup.exe sur https://github.com/AlanECE/skycraft/releases/latest
 # Colle cette ligne dans PowerShell (pas besoin d'etre administrateur, Windows te demandera l'accord pour le MSI) :
 #   irm https://raw.githubusercontent.com/AlanECE/skycraft/main/install.ps1 | iex
 # Ou, depuis un clone du depot :  powershell -ExecutionPolicy Bypass -File .\install.ps1
@@ -79,6 +80,11 @@ function Install-SkyCraft {
     Get-RepoFile 'skycraft.ps1' $Barre
     Get-RepoFile 'assets/skycraft-64.png' (Join-Path $Dir 'skycraft-64.png')
     Get-RepoFile 'assets/skycraft.ico' (Join-Path $Dir 'skycraft.ico')
+    Get-RepoFile 'uninstall.ps1' (Join-Path $Dir 'uninstall.ps1')
+    New-Item -ItemType Directory -Force (Join-Path $Dir 'fonts') | Out-Null
+    foreach ($f in @('Figtree-Regular.ttf', 'Figtree-Medium.ttf', 'Figtree-SemiBold.ttf', 'Figtree-Bold.ttf', 'OFL.txt')) {
+        Get-RepoFile "assets/fonts/$f" (Join-Path $Dir "fonts\$f")
+    }
     $cons = Join-Path $Dir 'consignes.txt'
     if (Test-Path $cons) { Write-Host '  consignes.txt deja la : garde tel quel' }
     else { Get-RepoFile 'consignes.txt' $cons }
@@ -112,7 +118,8 @@ function Install-SkyCraft {
     Write-Host ''
     Write-Host 'SkyCraft est pret.' -ForegroundColor Green
     Write-Host '  Ctrl+Espace   = ouvrir la barre (n importe ou)'
-    Write-Host '  Rouage        = fournisseur (OpenRouter, Anthropic, OpenAI) + cle API + modele'
+    Write-Host '  Rouage        = modele local 100 % gratuit (sur ta machine), cle API (OpenRouter, Anthropic, OpenAI) ou compte Ollama'
+    Write-Host '  ?             = mode d emploi + modeles installes (bouton Supprimer)'
     Write-Host '  Tab           = mode AUTO / MANUEL      Entree = lancer'
     Write-Host '  Memoire       = la tache suivante reprend la conversation ; + Nouvelle / Historique'
     Write-Host '  Poignee       = en bas au centre, pour deplacer la barre'
