@@ -1,0 +1,7 @@
+# freefall-windows : reglages Freefall ecrits par install.ps1 (supprime par uninstall.ps1)
+# Image de l'ecran en pleine definition (1920 px) au lieu de 1280 : clics plus precis.
+max_edge = 1920
+jpeg_quality = 85
+# 5 minutes par tache au lieu de 2 (Gmail, Docs, Sheets depassaient).
+max_seconds = 300.0
+max_tokens = 900
